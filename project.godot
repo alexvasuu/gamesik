@@ -1,0 +1,27 @@
+; NIGHT CITY — Character Studio milestone 0.1
+; Godot 4.8 stable · Windows x64
+config_version=5
+
+[application]
+config/name="NIGHT CITY — Character Studio"
+config/description="Первый проверяемый этап NIGHT CITY: 3D-предпросмотр и редактор внешности."
+run/main_scene="res://scenes/character_studio.tscn"
+config/features=PackedStringArray("4.8", "GL Compatibility")
+
+[display]
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/size/window_width_override=1600
+window/size/window_height_override=900
+window/stretch/mode="canvas_items"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/default_filters/use_nearest_mipmap_filter=false
+anti_aliasing/quality/msaa_3d=2
+anti_aliasing/quality/screen_space_aa=1
+
+[input]
+rotate_view_left={"deadzone":0.5,"events":[{"type":"InputEventKey","physical_keycode":65}]}
+rotate_view_right={"deadzone":0.5,"events":[{"type":"InputEventKey","physical_keycode":68}]}
