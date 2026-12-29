@@ -38,6 +38,12 @@ jobs:
         run: |
           ./tools/inspect_models.ps1
 
+      - name: Generate UV hair masks
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check pillow numpy
+          python tools/build_hair_masks.py
+
       - name: Download Godot 4.8 and export templates
         shell: pwsh
         run: |
@@ -62,6 +68,8 @@ jobs:
         run: |
           & $env:GODOT --headless --path . --editor --import --quit
           if ($LASTEXITCODE -ne 0) { throw "Godot import failed: $LASTEXITCODE" }
+          & $env:GODOT --headless --path . --quit-after 8
+          if ($LASTEXITCODE -ne 0) { throw "Character Studio smoke test failed: $LASTEXITCODE" }
 
       - name: Export Windows x64 EXE
         shell: pwsh
