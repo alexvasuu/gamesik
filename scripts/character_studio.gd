@@ -41,16 +41,16 @@ func _process(_delta: float) -> void:
 func _input(event: InputEvent) -> void:
     if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
         if event.pressed:
-            var p := get_viewport().get_mouse_position()
-            var w := get_viewport().get_visible_rect().size.x
-            drag_view = p.x > 400 and p.x < w - 300
-            previous_mouse = p
+            var press_pos := get_viewport().get_mouse_position()
+            var viewport_width := get_viewport().get_visible_rect().size.x
+            drag_view = press_pos.x > 400 and press_pos.x < viewport_width - 300
+            previous_mouse = press_pos
         else:
             drag_view = false
     elif event is InputEventMouseMotion and drag_view:
-        var p := get_viewport().get_mouse_position()
-        yaw += (p.x - previous_mouse.x) * 0.009
-        previous_mouse = p
+        var motion_pos := get_viewport().get_mouse_position()
+        yaw += (motion_pos.x - previous_mouse.x) * 0.009
+        previous_mouse = motion_pos
     elif event is InputEventKey and event.pressed and not event.echo:
         if event.keycode == KEY_LEFT:
             yaw -= 0.22
@@ -407,7 +407,8 @@ func _apply_body() -> void:
         elif "leg" in n or "thigh" in n or "calf" in n:
             factor.x = float(body_values.legs)
             factor.z = float(body_values.legs)
-        skeleton.set_bone_pose_scale(i, (base_bone_scales.get(i, Vector3.ONE) as Vector3) * factor)
+        var base_scale: Vector3 = base_bone_scales.get(i, Vector3.ONE)
+        skeleton.set_bone_pose_scale(i, base_scale * factor)
 
 func _apply_hair() -> void:
     var found := false

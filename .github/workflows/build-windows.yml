@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -36,8 +36,8 @@ jobs:
       - name: Download Godot 4.8 and export templates
         shell: pwsh
         run: |
-          $engineUrl = 'https://downloads.godotengine.org/?flavor=stable&platform=windows.64&slug=win64.exe.zip&version=4.8'
-          $templatesUrl = 'https://downloads.godotengine.org/?flavor=stable&platform=templates&slug=export_templates.tpz&version=4.8'
+          $engineUrl = 'https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_win64.exe.zip'
+          $templatesUrl = 'https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz'
           Invoke-WebRequest -Uri $engineUrl -OutFile godot.zip -MaximumRedirection 10
           Invoke-WebRequest -Uri $templatesUrl -OutFile templates.tpz -MaximumRedirection 10
           Expand-Archive godot.zip -DestinationPath godot -Force
@@ -74,3 +74,11 @@ jobs:
           path: build/NIGHT_CITY.exe
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish direct EXE download
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "nightcity-m1-${{ github.run_number }}"
+          gh release create $tag build/NIGHT_CITY.exe --repo $env:GITHUB_REPOSITORY --title "NIGHT CITY Character Studio — Milestone 01" --notes "Windows x64 single-file executable. This milestone is a character-studio prototype." --latest=false
