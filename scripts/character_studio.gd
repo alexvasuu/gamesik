@@ -438,7 +438,7 @@ func _build_character_morphs() -> void:
     var stack: Array[Node] = [current_model]
     var model_height := 1.68 if current_gender == "Женский" else 1.80
     while not stack.is_empty():
-        var node := stack.pop_back()
+        var node: Node = stack.pop_back()
         if node is MeshInstance3D:
             var mesh_instance := node as MeshInstance3D
             if mesh_instance.mesh is ArrayMesh:
@@ -516,10 +516,10 @@ func _make_morph_mesh(source: ArrayMesh, model_height: float) -> ArrayMesh:
     return result
 
 func _morph_delta(p: Vector3, key: String, model_height: float) -> Vector3:
-    var y := clamp(p.y / model_height, 0.0, 1.0)
-    var side := 1.0 if p.x >= 0.0 else -1.0
-    var front := smoothstep(-0.02, 0.055, p.z)
-    var ax := abs(p.x)
+    var y: float = clampf(p.y / model_height, 0.0, 1.0)
+    var side: float = 1.0 if p.x >= 0.0 else -1.0
+    var front: float = smoothstep(-0.02, 0.055, p.z)
+    var ax: float = absf(p.x)
     var d := Vector3.ZERO
 
     match key:
@@ -630,7 +630,7 @@ func _prepare_hair_materials() -> void:
         return
     var stack: Array[Node] = [current_model]
     while not stack.is_empty():
-        var node := stack.pop_back()
+        var node: Node = stack.pop_back()
         if node is MeshInstance3D:
             var mesh_instance := node as MeshInstance3D
             if mesh_instance.mesh == null:
