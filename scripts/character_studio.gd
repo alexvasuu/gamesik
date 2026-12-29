@@ -214,7 +214,7 @@ func _make_ui() -> void:
     header_row.add_child(logo)
 
     var subtitle := Label.new()
-    subtitle.text = "CHARACTER STUDIO  /  CUSTOMIZER 03"
+    subtitle.text = "CHARACTER STUDIO  /  CUSTOMIZER 04"
     subtitle.add_theme_font_size_override("font_size", 10)
     subtitle.add_theme_color_override("font_color", Color("#93a5bc"))
     subtitle.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -252,7 +252,7 @@ func _make_ui() -> void:
     column.add_child(title)
 
     var info := Label.new()
-    info.text = "Все ползунки меняют геометрию модели, а не масштабируют всего героя."
+    info.text = "Диапазоны настроены на более естественные изменения; формы плавно переходят друг в друга."
     info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     info.add_theme_font_size_override("font_size", 10)
     info.add_theme_color_override("font_color", Color("#91a1b6"))
@@ -489,10 +489,13 @@ func _make_morph_mesh(source: ArrayMesh, model_height: float) -> ArrayMesh:
             shape_arrays[Mesh.ARRAY_VERTEX] = target_vertices
 
             if not base_normals.is_empty():
-                # Keep the original normals for this first procedural morph set.
-                # This avoids expensive per-shape normal recomputation on 300k-triangle meshes.
+                # Recompute the target surface normals so rounded deformations
+                # shade smoothly instead of retaining the undeformed lighting.
+                var target_normals := _calculate_normals(base_vertices, target_vertices, indices, base_normals)
                 var normal_delta := PackedVector3Array()
                 normal_delta.resize(base_normals.size())
+                for n in range(base_normals.size()):
+                    normal_delta[n] = target_normals[n] - base_normals[n]
                 shape_arrays[Mesh.ARRAY_NORMAL] = normal_delta
 
             if not base_tangents.is_empty():
@@ -515,68 +518,75 @@ func _make_morph_mesh(source: ArrayMesh, model_height: float) -> ArrayMesh:
 func _morph_delta(p: Vector3, key: String, model_height: float) -> Vector3:
     var y := clamp(p.y / model_height, 0.0, 1.0)
     var side := 1.0 if p.x >= 0.0 else -1.0
-    var front := smoothstep(-0.02, 0.025, p.z)
-    var back := smoothstep(-0.02, 0.025, -p.z)
+    var front := smoothstep(-0.02, 0.055, p.z)
     var ax := abs(p.x)
     var d := Vector3.ZERO
 
     match key:
         "height":
-            # Keep feet planted; lengthen the legs and move the torso upward.
-            d.y = 0.105 * smoothstep(0.025, 0.52, y)
+            # A restrained leg-length adjustment; keep the feet anchored.
+            d.y = 0.060 * smoothstep(0.025, 0.52, y)
         "shoulders":
-            d.x = side * 0.060 * _bell(y, 0.775, 0.075) * smoothstep(0.07, 0.15, ax)
+            d.x = side * 0.034 * _bell(y, 0.775, 0.080) * smoothstep(0.07, 0.15, ax)
         "chest":
-            var zone := _bell(y, 0.725, 0.080) * smoothstep(0.035, 0.10, ax)
-            d.x = side * 0.045 * zone
-            d.z = front * 0.024 * _bell(y, 0.725, 0.075) * _bell(ax, 0.0, 0.20)
+            var zone := _bell(y, 0.725, 0.088) * smoothstep(0.035, 0.10, ax)
+            d.x = side * 0.024 * zone
+            d.z = front * 0.010 * _bell(y, 0.725, 0.082) * _bell(ax, 0.0, 0.22)
         "bust":
-            var pair := _bell(p.x, -0.095, 0.060) + _bell(p.x, 0.095, 0.060)
-            var zone := pair * _bell(y, 0.735, 0.045) * front
-            d.z = 0.075 * zone
-            d.x = side * 0.012 * zone
+            # Two broad, overlapping ellipsoidal fields create a soft rounded
+            # volume. A wide falloff avoids the sharp isolated peaks of v0.3.
+            var center_y := model_height * 0.735
+            var left_r := sqrt(pow((p.x + 0.086) / 0.095, 2.0) + pow((p.y - center_y) / 0.073, 2.0))
+            var right_r := sqrt(pow((p.x - 0.086) / 0.095, 2.0) + pow((p.y - center_y) / 0.073, 2.0))
+            var left_weight := 1.0 - smoothstep(0.42, 1.48, left_r)
+            var right_weight := 1.0 - smoothstep(0.42, 1.48, right_r)
+            var bust_weight := (left_weight + right_weight) * front
+            var bust_strength := 0.034 if current_gender == "Женский" else 0.012
+            d.z = bust_strength * bust_weight
+            d.x = side * 0.004 * bust_weight
+            d.y = -0.002 * bust_weight
         "arms":
-            d.x = side * 0.040 * _bell(y, 0.635, 0.155) * smoothstep(0.16, 0.23, ax)
-            d.z = sign(p.z) * 0.012 * _bell(y, 0.64, 0.15) * smoothstep(0.17, 0.25, ax)
+            d.x = side * 0.022 * _bell(y, 0.635, 0.160) * smoothstep(0.16, 0.23, ax)
+            d.z = sign(p.z) * 0.006 * _bell(y, 0.64, 0.15) * smoothstep(0.17, 0.25, ax)
         "neck":
-            d.x = side * 0.022 * _bell(y, 0.835, 0.045) * _bell(ax, 0.045, 0.055)
+            d.x = side * 0.012 * _bell(y, 0.835, 0.050) * _bell(ax, 0.045, 0.055)
         "waist":
-            d.x = side * 0.055 * _bell(y, 0.610, 0.055) * smoothstep(0.025, 0.075, ax)
+            d.x = side * 0.027 * _bell(y, 0.610, 0.060) * smoothstep(0.025, 0.075, ax)
         "abdomen":
-            d.z = front * 0.060 * _bell(y, 0.590, 0.075) * _bell(ax, 0.0, 0.145)
+            d.z = front * 0.028 * _bell(y, 0.590, 0.080) * _bell(ax, 0.0, 0.155)
         "hips":
-            d.x = side * 0.075 * _bell(y, 0.530, 0.080) * smoothstep(0.035, 0.080, ax)
+            d.x = side * 0.036 * _bell(y, 0.530, 0.085) * smoothstep(0.035, 0.080, ax)
         "glutes":
-            d.z = -0.080 * back * _bell(y, 0.525, 0.070) * _bell(ax, 0.105, 0.095)
+            d.z = -0.034 * (1.0 - front) * _bell(y, 0.525, 0.075) * _bell(ax, 0.105, 0.105)
         "thighs":
-            d.x = side * 0.052 * _bell(y, 0.345, 0.115) * _bell(ax, 0.105, 0.095)
+            d.x = side * 0.026 * _bell(y, 0.345, 0.120) * _bell(ax, 0.105, 0.100)
         "calves":
-            d.x = side * 0.038 * _bell(y, 0.175, 0.075) * _bell(ax, 0.080, 0.075)
+            d.x = side * 0.019 * _bell(y, 0.175, 0.080) * _bell(ax, 0.080, 0.080)
         "head_width":
-            d.x = side * 0.034 * _bell(y, 0.930, 0.060) * smoothstep(0.015, 0.050, ax)
+            d.x = side * 0.017 * _bell(y, 0.930, 0.065) * smoothstep(0.015, 0.050, ax)
         "jaw_width":
-            d.x = side * 0.030 * _bell(y, 0.880, 0.030) * smoothstep(0.012, 0.045, ax)
+            d.x = side * 0.014 * _bell(y, 0.880, 0.034) * smoothstep(0.012, 0.045, ax)
         "cheeks":
-            var zone := _bell(y, 0.915, 0.027) * _bell(ax, 0.067, 0.040) * front
-            d.x = side * 0.018 * zone
-            d.z = 0.017 * zone
+            var zone := _bell(y, 0.915, 0.030) * _bell(ax, 0.067, 0.045) * front
+            d.x = side * 0.009 * zone
+            d.z = 0.007 * zone
         "nose":
-            d.z = 0.026 * front * _bell(y, 0.910, 0.018) * _bell(p.x, 0.0, 0.028)
+            d.z = 0.013 * front * _bell(y, 0.910, 0.020) * _bell(p.x, 0.0, 0.032)
         "eye_size":
-            var eye_pair := _bell(p.x, -0.060, 0.030) + _bell(p.x, 0.060, 0.030)
-            var eye_zone := eye_pair * _bell(y, 0.932, 0.018) * front
-            d.x = side * 0.009 * eye_zone
-            d.y = sign(p.y - model_height * 0.932) * 0.006 * eye_zone
-            d.z = 0.004 * eye_zone
+            var eye_pair := _bell(p.x, -0.060, 0.032) + _bell(p.x, 0.060, 0.032)
+            var eye_zone := eye_pair * _bell(y, 0.932, 0.020) * front
+            d.x = side * 0.004 * eye_zone
+            d.y = sign(p.y - model_height * 0.932) * 0.003 * eye_zone
+            d.z = 0.002 * eye_zone
         "eye_spacing":
-            var eye_pair := (_bell(p.x, -0.060, 0.032) + _bell(p.x, 0.060, 0.032)) * _bell(y, 0.932, 0.020) * front
-            d.x = side * 0.018 * eye_pair
+            var eye_pair := (_bell(p.x, -0.060, 0.034) + _bell(p.x, 0.060, 0.034)) * _bell(y, 0.932, 0.021) * front
+            d.x = side * 0.008 * eye_pair
         "nose_width":
-            d.x = side * 0.012 * front * _bell(y, 0.905, 0.014) * _bell(p.x, 0.0, 0.030)
+            d.x = side * 0.006 * front * _bell(y, 0.905, 0.015) * _bell(p.x, 0.0, 0.032)
         "lips_fullness":
-            d.z = 0.020 * front * _bell(y, 0.882, 0.012) * _bell(p.x, 0.0, 0.036)
+            d.z = 0.008 * front * _bell(y, 0.882, 0.013) * _bell(p.x, 0.0, 0.038)
         "chin":
-            d.z = 0.018 * front * _bell(y, 0.858, 0.024) * _bell(p.x, 0.0, 0.050)
+            d.z = 0.008 * front * _bell(y, 0.858, 0.026) * _bell(p.x, 0.0, 0.052)
     return d
 
 func _bell(value: float, center: float, width: float) -> float:
