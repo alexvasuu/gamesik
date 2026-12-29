@@ -66,11 +66,15 @@ jobs:
       - name: Import and validate
         shell: pwsh
         run: |
-          & $env:GODOT --headless --path . --editor --import --quit
+          $importOutput = & $env:GODOT --headless --path . --editor --import --quit 2>&1
+          $importOutput | ForEach-Object { Write-Host $_ }
           if ($LASTEXITCODE -ne 0) { throw "Godot import failed: $LASTEXITCODE" }
+          if (($importOutput -join "`n") -match 'SCRIPT ERROR:|Failed to load script') { throw "Godot reported a script loading error during import." }
           $env:NIGHT_CITY_SELF_TEST = "1"
-          & $env:GODOT --headless --path . --quit-after 40
+          $testOutput = & $env:GODOT --headless --path . --quit-after 40 2>&1
+          $testOutput | ForEach-Object { Write-Host $_ }
           if ($LASTEXITCODE -ne 0) { throw "Character Studio morph and hair self-test failed: $LASTEXITCODE" }
+          if (($testOutput -join "`n") -notmatch 'NIGHT CITY SELF TEST: PASS') { throw "Character Studio self-test did not report PASS." }
 
       - name: Export Windows x64 EXE
         shell: pwsh
