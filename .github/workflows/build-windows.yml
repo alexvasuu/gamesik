@@ -1,0 +1,76 @@
+name: Build NIGHT CITY Windows EXE
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download CC0 rigged characters
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force assets | Out-Null
+          $models = @(
+            @{ Url = 'https://grab3d.com/dl/man-base-character-rigged/man-base-character-rigged.glb'; Path = 'assets/man_base_rigged.glb' },
+            @{ Url = 'https://grab3d.com/dl/woman-base-character-rigged/woman-base-character-rigged.glb'; Path = 'assets/woman_base_rigged.glb' }
+          )
+          foreach ($model in $models) {
+            Invoke-WebRequest -Uri $model.Url -OutFile $model.Path -MaximumRedirection 10
+            $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $model.Path))
+            if ($bytes.Length -lt 100000 -or [System.Text.Encoding]::ASCII.GetString($bytes, 0, 4) -ne 'glTF') {
+              throw "Invalid GLB download: $($model.Path)"
+            }
+            Write-Host "$($model.Path): $($bytes.Length) bytes"
+          }
+
+      - name: Download Godot 4.8 and export templates
+        shell: pwsh
+        run: |
+          $engineUrl = 'https://downloads.godotengine.org/?flavor=stable&platform=windows.64&slug=win64.exe.zip&version=4.8'
+          $templatesUrl = 'https://downloads.godotengine.org/?flavor=stable&platform=templates&slug=export_templates.tpz&version=4.8'
+          Invoke-WebRequest -Uri $engineUrl -OutFile godot.zip -MaximumRedirection 10
+          Invoke-WebRequest -Uri $templatesUrl -OutFile templates.tpz -MaximumRedirection 10
+          Expand-Archive godot.zip -DestinationPath godot -Force
+          Copy-Item templates.tpz templates.zip
+          Expand-Archive templates.zip -DestinationPath templates -Force
+          $engine = Get-ChildItem godot -Filter 'Godot_v4.8-stable_win64_console.exe' | Select-Object -First 1
+          if (-not $engine) { $engine = Get-ChildItem godot -Filter '*win64*.exe' | Select-Object -First 1 }
+          if (-not $engine) { throw 'Godot Windows executable not found.' }
+          $templatePath = Join-Path $env:APPDATA 'Godot\export_templates\4.8.stable'
+          New-Item -ItemType Directory -Force $templatePath | Out-Null
+          Copy-Item 'templates\templates\*' $templatePath -Recurse -Force
+          "GODOT=$($engine.FullName)" | Out-File $env:GITHUB_ENV -Append
+          Write-Host "Using $($engine.FullName)"
+
+      - name: Import and validate
+        shell: pwsh
+        run: |
+          & $env:GODOT --headless --path . --editor --import --quit
+          if ($LASTEXITCODE -ne 0) { throw "Godot import failed: $LASTEXITCODE" }
+
+      - name: Export Windows x64 EXE
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build | Out-Null
+          & $env:GODOT --headless --path . --export-release "Windows Desktop" build/NIGHT_CITY.exe
+          if ($LASTEXITCODE -ne 0) { throw "Godot export failed: $LASTEXITCODE" }
+          if (-not (Test-Path build/NIGHT_CITY.exe)) { throw "EXE was not created." }
+          Write-Host "EXE size: $((Get-Item build/NIGHT_CITY.exe).Length) bytes"
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NIGHT_CITY-Windows-x64
+          path: build/NIGHT_CITY.exe
+          if-no-files-found: error
+          retention-days: 30
