@@ -28,6 +28,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: NIGHT_CITY-Model-Inspection
-          path: build/model-inspection.txt
+          path: |
+            build/model-inspection.txt
+            build/model-images/*
+            assets/*.glb
           if-no-files-found: error
           retention-days: 30
