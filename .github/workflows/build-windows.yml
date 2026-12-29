@@ -33,6 +33,11 @@ jobs:
             Write-Host "$($model.Path): $($bytes.Length) bytes"
           }
 
+      - name: Inspect character model skeletons, morphs and materials
+        shell: pwsh
+        run: |
+          ./tools/inspect_models.ps1
+
       - name: Download Godot 4.8 and export templates
         shell: pwsh
         run: |
@@ -66,6 +71,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Godot export failed: $LASTEXITCODE" }
           if (-not (Test-Path build/NIGHT_CITY.exe)) { throw "EXE was not created." }
           Write-Host "EXE size: $((Get-Item build/NIGHT_CITY.exe).Length) bytes"
+
+      - name: Upload model inspection report
+        uses: actions/upload-artifact@v4
+        with:
+          name: NIGHT_CITY-Model-Inspection
+          path: build/model-inspection.txt
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
