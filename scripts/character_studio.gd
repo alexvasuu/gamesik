@@ -489,11 +489,10 @@ func _make_morph_mesh(source: ArrayMesh, model_height: float) -> ArrayMesh:
             shape_arrays[Mesh.ARRAY_VERTEX] = target_vertices
 
             if not base_normals.is_empty():
-                var target_normals := _calculate_normals(base_vertices, target_vertices, indices, base_normals)
+                # Keep the original normals for this first procedural morph set.
+                # This avoids expensive per-shape normal recomputation on 300k-triangle meshes.
                 var normal_delta := PackedVector3Array()
                 normal_delta.resize(base_normals.size())
-                for i in range(base_normals.size()):
-                    normal_delta[i] = target_normals[i] - base_normals[i]
                 shape_arrays[Mesh.ARRAY_NORMAL] = normal_delta
 
             if not base_tangents.is_empty():
