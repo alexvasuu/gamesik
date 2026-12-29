@@ -1,0 +1,33 @@
+name: Inspect NIGHT CITY character assets
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "tools/inspect_models.ps1"
+      - ".github/workflows/inspect-models.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download rigged character models
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force assets | Out-Null
+          Invoke-WebRequest 'https://grab3d.com/dl/man-base-character-rigged/man-base-character-rigged.glb' -OutFile assets/man_base_rigged.glb -MaximumRedirection 10
+          Invoke-WebRequest 'https://grab3d.com/dl/woman-base-character-rigged/woman-base-character-rigged.glb' -OutFile assets/woman_base_rigged.glb -MaximumRedirection 10
+      - name: Inspect bones, meshes, materials and morph targets
+        shell: pwsh
+        run: ./tools/inspect_models.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NIGHT_CITY-Model-Inspection
+          path: build/model-inspection.txt
+          if-no-files-found: error
+          retention-days: 30
