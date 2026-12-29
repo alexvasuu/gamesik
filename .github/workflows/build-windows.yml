@@ -68,8 +68,9 @@ jobs:
         run: |
           & $env:GODOT --headless --path . --editor --import --quit
           if ($LASTEXITCODE -ne 0) { throw "Godot import failed: $LASTEXITCODE" }
-          & $env:GODOT --headless --path . --quit-after 8
-          if ($LASTEXITCODE -ne 0) { throw "Character Studio smoke test failed: $LASTEXITCODE" }
+          $env:NIGHT_CITY_SELF_TEST = "1"
+          & $env:GODOT --headless --path . --quit-after 40
+          if ($LASTEXITCODE -ne 0) { throw "Character Studio morph and hair self-test failed: $LASTEXITCODE" }
 
       - name: Export Windows x64 EXE
         shell: pwsh

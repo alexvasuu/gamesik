@@ -1,32 +1,49 @@
 extends Node3D
 
-const SAVE_PATH := "user://night_city_character_v02.json"
-const SHADER_PATH := "res://shaders/character_customizer.gdshader"
+const SAVE_PATH := "user://night_city_character_v03.json"
 const MODEL_PATHS := {
     "Женский": "res://assets/woman_base_rigged.glb",
     "Мужской": "res://assets/man_base_rigged.glb"
 }
-const HAIR_MASK_PATHS := {
-    "Женский": ["res://assets/woman_hair_tint.png", "res://assets/woman_hair_motion.png"],
-    "Мужской": ["res://assets/man_hair_tint.png", "res://assets/man_hair_motion.png"]
+const HAIR_COLOR_KEYS := ["espresso", "chestnut", "black", "blonde", "platinum", "auburn", "copper", "ash", "blueblack", "rose"]
+const HAIR_COLOR_LABELS := {
+    "espresso": "Эспрессо",
+    "chestnut": "Каштановый",
+    "black": "Чёрный",
+    "blonde": "Пшеничный блонд",
+    "platinum": "Платиновый",
+    "auburn": "Тёмно-рыжий",
+    "copper": "Медный",
+    "ash": "Пепельный",
+    "blueblack": "Сине-чёрный",
+    "rose": "Розово-русый"
 }
+const MORPH_KEYS := [
+    "height", "shoulders", "chest", "bust", "arms", "neck",
+    "waist", "abdomen", "hips", "glutes", "thighs", "calves",
+    "head_width", "jaw_width", "cheeks", "nose",
+    "eye_size", "eye_spacing", "nose_width", "lips_fullness", "chin"
+]
 const DEFAULTS := {
     "height": 0.0, "shoulders": 0.0, "chest": 0.0, "bust": 0.0,
-    "waist": 0.0, "abdomen": 0.0, "hips": 0.0, "glutes": 0.0,
-    "thighs": 0.0, "calves": 0.0, "arms": 0.0, "neck": 0.0,
+    "arms": 0.0, "neck": 0.0, "waist": 0.0, "abdomen": 0.0,
+    "hips": 0.0, "glutes": 0.0, "thighs": 0.0, "calves": 0.0,
     "head_width": 0.0, "jaw_width": 0.0, "cheeks": 0.0, "nose": 0.0,
-    "hair_motion": 0.35
+    "eye_size": 0.0, "eye_spacing": 0.0, "nose_width": 0.0,
+    "lips_fullness": 0.0, "chin": 0.0
 }
 
 var current_gender := "Женский"
 var values: Dictionary = DEFAULTS.duplicate(true)
-var hair_color := Color("#39251f")
+var hair_color_key := "chestnut"
 var current_model: Node3D
 var pivot: Node3D
 var camera: Camera3D
 var skeleton: Skeleton3D
 var animation_player: AnimationPlayer
-var shader_materials: Array[ShaderMaterial] = []
+var morph_meshes: Array[MeshInstance3D] = []
+var hair_materials: Array[StandardMaterial3D] = []
+var hair_texture_cache: Dictionary = {}
 var bone_indices: Dictionary = {}
 var base_bone_rotations: Dictionary = {}
 var preview_mode := "idle"
@@ -42,12 +59,15 @@ var body_box: VBoxContainer
 var face_box: VBoxContainer
 var hair_box: VBoxContainer
 var motion_box: VBoxContainer
+var slider_controls: Dictionary = {}
 
 func _ready() -> void:
     _make_world()
-    _make_ui()
     _load_preset()
+    _make_ui()
     _load_model(current_gender)
+    if OS.get_environment("NIGHT_CITY_SELF_TEST") == "1":
+        call_deferred("_run_self_test")
 
 func _process(delta: float) -> void:
     idle_clock += delta
@@ -186,20 +206,24 @@ func _make_ui() -> void:
     var header_row := HBoxContainer.new()
     header_row.add_theme_constant_override("separation", 14)
     header.add_child(header_row)
+
     var logo := Label.new()
     logo.text = "NIGHT CITY"
     logo.add_theme_font_size_override("font_size", 22)
     logo.add_theme_color_override("font_color", Color("#f0f3f8"))
     header_row.add_child(logo)
+
     var subtitle := Label.new()
-    subtitle.text = "CHARACTER STUDIO  /  BODY & FACE"
+    subtitle.text = "CHARACTER STUDIO  /  CUSTOMIZER 03"
     subtitle.add_theme_font_size_override("font_size", 10)
     subtitle.add_theme_color_override("font_color", Color("#93a5bc"))
     subtitle.size_flags_vertical = Control.SIZE_SHRINK_CENTER
     header_row.add_child(subtitle)
+
     var spacer := Control.new()
     spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     header_row.add_child(spacer)
+
     var reset := _button("СБРОСИТЬ")
     reset.pressed.connect(_reset_values)
     header_row.add_child(reset)
@@ -216,8 +240,9 @@ func _make_ui() -> void:
     panel.offset_bottom = -18
     _panel_style(panel, Color("#151e2a", 0.98), 15)
     root.add_child(panel)
+
     var column := VBoxContainer.new()
-    column.add_theme_constant_override("separation", 9)
+    column.add_theme_constant_override("separation", 8)
     panel.add_child(column)
 
     var title := Label.new()
@@ -225,8 +250,10 @@ func _make_ui() -> void:
     title.add_theme_font_size_override("font_size", 15)
     title.add_theme_color_override("font_color", Color("#f2f4f8"))
     column.add_child(title)
+
     var info := Label.new()
-    info.text = "Изменения применяются к модели в реальном времени"
+    info.text = "Все ползунки меняют геометрию модели, а не масштабируют всего героя."
+    info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     info.add_theme_font_size_override("font_size", 10)
     info.add_theme_color_override("font_color", Color("#91a1b6"))
     column.add_child(info)
@@ -234,6 +261,7 @@ func _make_ui() -> void:
     gender_option = OptionButton.new()
     gender_option.add_item("Женский персонаж")
     gender_option.add_item("Мужской персонаж")
+    gender_option.select(0 if current_gender == "Женский" else 1)
     gender_option.item_selected.connect(_on_gender)
     column.add_child(gender_option)
 
@@ -243,29 +271,34 @@ func _make_ui() -> void:
 
     body_box = _new_tab("Тело")
     _section(body_box, "РОСТ И СИЛУЭТ")
-    _slider(body_box, "Рост", "height", -0.08, 0.08, " см")
+    _slider(body_box, "Рост (за счёт длины ног)", "height", -0.10, 0.10)
     _section(body_box, "ВЕРХНЯЯ ЧАСТЬ")
-    _slider(body_box, "Ширина плеч", "shoulders", -1.0, 1.0, "")
-    _slider(body_box, "Объём груди", "chest", -1.0, 1.0, "")
-    _slider(body_box, "Размер груди", "bust", -1.0, 1.0, "")
-    _slider(body_box, "Объём рук", "arms", -1.0, 1.0, "")
-    _slider(body_box, "Толщина шеи", "neck", -1.0, 1.0, "")
+    _slider(body_box, "Ширина плеч", "shoulders", -1.0, 1.0)
+    _slider(body_box, "Объём грудной клетки", "chest", -1.0, 1.0)
+    _slider(body_box, "Размер груди", "bust", -1.0, 1.0)
+    _slider(body_box, "Объём рук", "arms", -1.0, 1.0)
+    _slider(body_box, "Толщина шеи", "neck", -1.0, 1.0)
     _section(body_box, "ТАЛИЯ И НИЖНЯЯ ЧАСТЬ")
-    _slider(body_box, "Талия", "waist", -1.0, 1.0, "")
-    _slider(body_box, "Живот", "abdomen", -1.0, 1.0, "")
-    _slider(body_box, "Ширина бёдер", "hips", -1.0, 1.0, "")
-    _slider(body_box, "Объём ягодиц", "glutes", -1.0, 1.0, "")
-    _slider(body_box, "Объём бёдер / ног", "thighs", -1.0, 1.0, "")
-    _slider(body_box, "Икры", "calves", -1.0, 1.0, "")
+    _slider(body_box, "Ширина талии", "waist", -1.0, 1.0)
+    _slider(body_box, "Объём живота", "abdomen", -1.0, 1.0)
+    _slider(body_box, "Ширина бёдер", "hips", -1.0, 1.0)
+    _slider(body_box, "Объём ягодиц", "glutes", -1.0, 1.0)
+    _slider(body_box, "Объём бёдер / ног", "thighs", -1.0, 1.0)
+    _slider(body_box, "Объём икр", "calves", -1.0, 1.0)
 
     face_box = _new_tab("Лицо")
-    _section(face_box, "ПРОПОРЦИИ ЛИЦА")
-    _slider(face_box, "Ширина головы", "head_width", -1.0, 1.0, "")
-    _slider(face_box, "Ширина челюсти", "jaw_width", -1.0, 1.0, "")
-    _slider(face_box, "Объём щёк", "cheeks", -1.0, 1.0, "")
-    _slider(face_box, "Выступ носа", "nose", -1.0, 1.0, "")
+    _section(face_box, "ФОРМА ЛИЦА")
+    _slider(face_box, "Ширина головы", "head_width", -1.0, 1.0)
+    _slider(face_box, "Ширина челюсти", "jaw_width", -1.0, 1.0)
+    _slider(face_box, "Объём щёк", "cheeks", -1.0, 1.0)
+    _slider(face_box, "Выступ носа", "nose", -1.0, 1.0)
+    _slider(face_box, "Ширина носа", "nose_width", -1.0, 1.0)
+    _slider(face_box, "Размер глаз", "eye_size", -1.0, 1.0)
+    _slider(face_box, "Расстояние между глазами", "eye_spacing", -1.0, 1.0)
+    _slider(face_box, "Объём губ", "lips_fullness", -1.0, 1.0)
+    _slider(face_box, "Форма подбородка", "chin", -1.0, 1.0)
     var face_note := Label.new()
-    face_note.text = "Эти параметры — процедурные деформации сетки, не фотограмметрический скульпт. Настоящая мимика и лицевой риг пока отсутствуют в исходной модели."
+    face_note.text = "Формы создаются непосредственно на сетке. Это базовый процедурный скульптинг; полноценная мимика потребует отдельного лицевого рига."
     face_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     face_note.add_theme_font_size_override("font_size", 10)
     face_note.add_theme_color_override("font_color", Color("#899ab0"))
@@ -273,20 +306,10 @@ func _make_ui() -> void:
 
     hair_box = _new_tab("Волосы")
     _section(hair_box, "ЦВЕТ ВОЛОС")
-    _hair_color_button(hair_box, "Натуральный каштановый", Color("#503222"))
-    _hair_color_button(hair_box, "Тёмный шоколад", Color("#261913"))
-    _hair_color_button(hair_box, "Чёрный", Color("#151519"))
-    _hair_color_button(hair_box, "Пшеничный блонд", Color("#b99558"))
-    _hair_color_button(hair_box, "Светлый блонд", Color("#d3b77b"))
-    _hair_color_button(hair_box, "Медный", Color("#994b2b"))
-    _hair_color_button(hair_box, "Красный", Color("#8d3028"))
-    _hair_color_button(hair_box, "Пепельный", Color("#777b81"))
-    _hair_color_button(hair_box, "Платиновый", Color("#c7c2ae"))
-    _hair_color_button(hair_box, "Тёмно-синий", Color("#25364b"))
-    _section(hair_box, "ДВИЖЕНИЕ ВОЛОС")
-    _slider(hair_box, "Лёгкое движение", "hair_motion", 0.0, 1.0, "")
+    for key in HAIR_COLOR_KEYS:
+        _hair_color_button(hair_box, HAIR_COLOR_LABELS[key], key)
     var hair_note := Label.new()
-    hair_note.text = "Цвет меняется по UV-маске участков волос. Исходная причёска пока одна; реалистичные отдельные Groom-пряди и физика длинных волос — следующий уровень модели."
+    hair_note.text = "Цвет перекрашивает только участки волос в UV-текстуре и сохраняет исходную детализацию прядей. Смена причёсок и физика отдельных волос — отдельная задача."
     hair_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     hair_note.add_theme_font_size_override("font_size", 10)
     hair_note.add_theme_color_override("font_color", Color("#899ab0"))
@@ -303,17 +326,20 @@ func _make_ui() -> void:
     var run := _button("БЕГ")
     run.pressed.connect(func() -> void: _set_preview_mode("run"))
     motion_box.add_child(run)
+
     var preview_note := Label.new()
-    preview_note.text = "В спокойной стойке персонаж дышит, слегка переносит вес, двигает плечами и головой. Ходьба и бег проигрываются циклически."
+    preview_note.text = "В спокойной стойке герой дышит, переносит вес, слегка двигает плечами и головой."
     preview_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     preview_note.add_theme_font_size_override("font_size", 10)
     preview_note.add_theme_color_override("font_color", Color("#899ab0"))
     motion_box.add_child(preview_note)
+
     var details_title := Label.new()
     details_title.text = "ДАННЫЕ МОДЕЛИ"
     details_title.add_theme_font_size_override("font_size", 10)
     details_title.add_theme_color_override("font_color", Color("#91a6c1"))
     motion_box.add_child(details_title)
+
     model_details = Label.new()
     model_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     model_details.add_theme_font_size_override("font_size", 10)
@@ -359,7 +385,8 @@ func _load_model(gender: String) -> void:
     current_model = null
     skeleton = null
     animation_player = null
-    shader_materials.clear()
+    morph_meshes.clear()
+    hair_materials.clear()
     bone_indices.clear()
     base_bone_rotations.clear()
 
@@ -379,11 +406,15 @@ func _load_model(gender: String) -> void:
 
     _scan_model(current_model)
     _capture_bones()
-    _prepare_character_materials()
+    _build_character_morphs()
+    _prepare_hair_materials()
     _set_preview_mode("idle")
     _apply_customization()
+    _apply_hair_color()
     _update_model_details()
-    status_label.text = current_gender + " модель загружена"
+    if gender_option:
+        gender_option.select(0 if current_gender == "Женский" else 1)
+    status_label.text = current_gender + " персонаж загружен · %d морфов" % MORPH_KEYS.size()
 
 func _scan_model(node: Node) -> void:
     if node is Skeleton3D and skeleton == null:
@@ -401,19 +432,192 @@ func _capture_bones() -> void:
         bone_indices[name.to_lower()] = i
         base_bone_rotations[i] = skeleton.get_bone_pose_rotation(i)
 
-func _prepare_character_materials() -> void:
+func _build_character_morphs() -> void:
     if current_model == null:
         return
-    var tint_path: String = HAIR_MASK_PATHS[current_gender][0]
-    var motion_path: String = HAIR_MASK_PATHS[current_gender][1]
-    if not ResourceLoader.exists(tint_path) or not ResourceLoader.exists(motion_path):
-        status_label.text = "Не найдены UV-маски волос."
-        return
-    var tint_mask := load(tint_path) as Texture2D
-    var motion_mask := load(motion_path) as Texture2D
-    var shader := load(SHADER_PATH) as Shader
-    if shader == null:
-        status_label.text = "Не найден шейдер персонажа."
+    var stack: Array[Node] = [current_model]
+    var model_height := 1.68 if current_gender == "Женский" else 1.80
+    while not stack.is_empty():
+        var node := stack.pop_back()
+        if node is MeshInstance3D:
+            var mesh_instance := node as MeshInstance3D
+            if mesh_instance.mesh is ArrayMesh:
+                var source := mesh_instance.mesh as ArrayMesh
+                if source.get_blend_shape_count() == 0:
+                    var rebuilt := _make_morph_mesh(source, model_height)
+                    if rebuilt:
+                        mesh_instance.mesh = rebuilt
+                        morph_meshes.append(mesh_instance)
+                else:
+                    # Keep imported morphs if the asset is upgraded later.
+                    morph_meshes.append(mesh_instance)
+        for child in node.get_children():
+            stack.append(child)
+
+func _make_morph_mesh(source: ArrayMesh, model_height: float) -> ArrayMesh:
+    if source.get_surface_count() == 0:
+        return null
+
+    var result := ArrayMesh.new()
+    result.resource_name = source.resource_name
+    result.blend_shape_mode = Mesh.BLEND_SHAPE_MODE_RELATIVE
+    for key in MORPH_KEYS:
+        result.add_blend_shape(StringName(key))
+
+    for surface in range(source.get_surface_count()):
+        var arrays: Array = source.surface_get_arrays(surface)
+        if arrays.is_empty() or arrays[Mesh.ARRAY_VERTEX] == null:
+            continue
+        var base_vertices := arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+        var base_normals := arrays[Mesh.ARRAY_NORMAL] as PackedVector3Array
+        var base_tangents := arrays[Mesh.ARRAY_TANGENT] as PackedFloat32Array
+        var indices := arrays[Mesh.ARRAY_INDEX] as PackedInt32Array
+        if indices.is_empty():
+            indices = PackedInt32Array()
+            for i in range(base_vertices.size()):
+                indices.append(i)
+
+        var blend_surfaces: Array[Array] = []
+        for key in MORPH_KEYS:
+            var target_vertices := PackedVector3Array()
+            target_vertices.resize(base_vertices.size())
+            for i in range(base_vertices.size()):
+                target_vertices[i] = _morph_delta(base_vertices[i], key, model_height)
+
+            var shape_arrays: Array = []
+            shape_arrays.resize(Mesh.ARRAY_MAX)
+            shape_arrays[Mesh.ARRAY_VERTEX] = target_vertices
+
+            if not base_normals.is_empty():
+                var target_normals := _calculate_normals(base_vertices, target_vertices, indices, base_normals)
+                var normal_delta := PackedVector3Array()
+                normal_delta.resize(base_normals.size())
+                for i in range(base_normals.size()):
+                    normal_delta[i] = target_normals[i] - base_normals[i]
+                shape_arrays[Mesh.ARRAY_NORMAL] = normal_delta
+
+            if not base_tangents.is_empty():
+                var tangent_delta := PackedFloat32Array()
+                tangent_delta.resize(base_tangents.size())
+                shape_arrays[Mesh.ARRAY_TANGENT] = tangent_delta
+
+            blend_surfaces.append(shape_arrays)
+
+        result.add_surface_from_arrays(
+            source.surface_get_primitive_type(surface),
+            arrays,
+            blend_surfaces
+        )
+        result.surface_set_material(surface, source.surface_get_material(surface))
+
+    result.custom_aabb = source.get_aabb().grow(0.18)
+    return result
+
+func _morph_delta(p: Vector3, key: String, model_height: float) -> Vector3:
+    var y := clamp(p.y / model_height, 0.0, 1.0)
+    var side := 1.0 if p.x >= 0.0 else -1.0
+    var front := smoothstep(-0.02, 0.025, p.z)
+    var back := smoothstep(-0.02, 0.025, -p.z)
+    var ax := abs(p.x)
+    var d := Vector3.ZERO
+
+    match key:
+        "height":
+            # Keep feet planted; lengthen the legs and move the torso upward.
+            d.y = 0.105 * smoothstep(0.025, 0.52, y)
+        "shoulders":
+            d.x = side * 0.060 * _bell(y, 0.775, 0.075) * smoothstep(0.07, 0.15, ax)
+        "chest":
+            var zone := _bell(y, 0.725, 0.080) * smoothstep(0.035, 0.10, ax)
+            d.x = side * 0.045 * zone
+            d.z = front * 0.024 * _bell(y, 0.725, 0.075) * _bell(ax, 0.0, 0.20)
+        "bust":
+            var pair := _bell(p.x, -0.095, 0.060) + _bell(p.x, 0.095, 0.060)
+            var zone := pair * _bell(y, 0.735, 0.045) * front
+            d.z = 0.075 * zone
+            d.x = side * 0.012 * zone
+        "arms":
+            d.x = side * 0.040 * _bell(y, 0.635, 0.155) * smoothstep(0.16, 0.23, ax)
+            d.z = sign(p.z) * 0.012 * _bell(y, 0.64, 0.15) * smoothstep(0.17, 0.25, ax)
+        "neck":
+            d.x = side * 0.022 * _bell(y, 0.835, 0.045) * _bell(ax, 0.045, 0.055)
+        "waist":
+            d.x = side * 0.055 * _bell(y, 0.610, 0.055) * smoothstep(0.025, 0.075, ax)
+        "abdomen":
+            d.z = front * 0.060 * _bell(y, 0.590, 0.075) * _bell(ax, 0.0, 0.145)
+        "hips":
+            d.x = side * 0.075 * _bell(y, 0.530, 0.080) * smoothstep(0.035, 0.080, ax)
+        "glutes":
+            d.z = -0.080 * back * _bell(y, 0.525, 0.070) * _bell(ax, 0.105, 0.095)
+        "thighs":
+            d.x = side * 0.052 * _bell(y, 0.345, 0.115) * _bell(ax, 0.105, 0.095)
+        "calves":
+            d.x = side * 0.038 * _bell(y, 0.175, 0.075) * _bell(ax, 0.080, 0.075)
+        "head_width":
+            d.x = side * 0.034 * _bell(y, 0.930, 0.060) * smoothstep(0.015, 0.050, ax)
+        "jaw_width":
+            d.x = side * 0.030 * _bell(y, 0.880, 0.030) * smoothstep(0.012, 0.045, ax)
+        "cheeks":
+            var zone := _bell(y, 0.915, 0.027) * _bell(ax, 0.067, 0.040) * front
+            d.x = side * 0.018 * zone
+            d.z = 0.017 * zone
+        "nose":
+            d.z = 0.026 * front * _bell(y, 0.910, 0.018) * _bell(p.x, 0.0, 0.028)
+        "eye_size":
+            var eye_pair := _bell(p.x, -0.060, 0.030) + _bell(p.x, 0.060, 0.030)
+            var eye_zone := eye_pair * _bell(y, 0.932, 0.018) * front
+            d.x = side * 0.009 * eye_zone
+            d.y = sign(p.y - model_height * 0.932) * 0.006 * eye_zone
+            d.z = 0.004 * eye_zone
+        "eye_spacing":
+            var eye_pair := (_bell(p.x, -0.060, 0.032) + _bell(p.x, 0.060, 0.032)) * _bell(y, 0.932, 0.020) * front
+            d.x = side * 0.018 * eye_pair
+        "nose_width":
+            d.x = side * 0.012 * front * _bell(y, 0.905, 0.014) * _bell(p.x, 0.0, 0.030)
+        "lips_fullness":
+            d.z = 0.020 * front * _bell(y, 0.882, 0.012) * _bell(p.x, 0.0, 0.036)
+        "chin":
+            d.z = 0.018 * front * _bell(y, 0.858, 0.024) * _bell(p.x, 0.0, 0.050)
+    return d
+
+func _bell(value: float, center: float, width: float) -> float:
+    var q := (value - center) / width
+    return exp(-q * q)
+
+func _calculate_normals(base_vertices: PackedVector3Array, target_vertices: PackedVector3Array, indices: PackedInt32Array, fallback: PackedVector3Array) -> PackedVector3Array:
+    var accum := PackedVector3Array()
+    accum.resize(target_vertices.size())
+    for i in range(0, indices.size() - 2, 3):
+        var a: int = indices[i]
+        var b: int = indices[i + 1]
+        var c: int = indices[i + 2]
+        var face := (target_vertices[b] - target_vertices[a]).cross(target_vertices[c] - target_vertices[a])
+        accum[a] += face
+        accum[b] += face
+        accum[c] += face
+    for i in range(accum.size()):
+        if accum[i].length_squared() > 0.0000001:
+            accum[i] = accum[i].normalized()
+            if accum[i].dot(fallback[i]) < 0.0:
+                accum[i] = -accum[i]
+        else:
+            accum[i] = fallback[i]
+    return accum
+
+func _apply_customization() -> void:
+    for mesh_instance in morph_meshes:
+        if mesh_instance.mesh == null:
+            continue
+        var mesh := mesh_instance.mesh
+        for index in range(MORPH_KEYS.size()):
+            var key: String = MORPH_KEYS[index]
+            if index < mesh.get_blend_shape_count():
+                mesh_instance.set_blend_shape_value(index, float(values[key]))
+    if model_details:
+        _update_model_details()
+
+func _prepare_hair_materials() -> void:
+    if current_model == null:
         return
     var stack: Array[Node] = [current_model]
     while not stack.is_empty():
@@ -423,50 +627,35 @@ func _prepare_character_materials() -> void:
             if mesh_instance.mesh == null:
                 continue
             for surface in range(mesh_instance.mesh.get_surface_count()):
-                var source := mesh_instance.mesh.surface_get_material(surface) as StandardMaterial3D
-                var mat := ShaderMaterial.new()
-                mat.shader = shader
-                if source:
-                    mat.set_shader_parameter("base_color_texture", source.albedo_texture)
-                    mat.set_shader_parameter("normal_texture", source.normal_texture)
-                    mat.set_shader_parameter("orm_texture", source.metallic_texture)
-                    mat.set_shader_parameter("roughness_fallback", source.roughness)
-                    mat.set_shader_parameter("metallic_fallback", source.metallic)
-                mat.set_shader_parameter("hair_tint_mask", tint_mask)
-                mat.set_shader_parameter("hair_motion_mask", motion_mask)
-                mat.set_shader_parameter("hair_color", hair_color)
-                mesh_instance.set_surface_override_material(surface, mat)
-                shader_materials.append(mat)
+                var source := mesh_instance.mesh.surface_get_material(surface)
+                if source is StandardMaterial3D:
+                    var material := (source as StandardMaterial3D).duplicate() as StandardMaterial3D
+                    material.albedo_color = Color.WHITE
+                    mesh_instance.set_surface_override_material(surface, material)
+                    hair_materials.append(material)
         for child in node.get_children():
             stack.append(child)
-    if shader_materials.is_empty():
-        status_label.text = "В модели не найдены MeshInstance3D."
 
-func _apply_customization() -> void:
-    if shader_materials.is_empty():
+func _apply_hair_color() -> void:
+    if hair_materials.is_empty():
         return
-    var height_base := 1.68 if current_gender == "Женский" else 1.80
-    for mat in shader_materials:
-        mat.set_shader_parameter("character_height", height_base)
-        mat.set_shader_parameter("is_female", 1.0 if current_gender == "Женский" else 0.0)
-        mat.set_shader_parameter("height_offset", float(values.height))
-        mat.set_shader_parameter("shoulders", float(values.shoulders))
-        mat.set_shader_parameter("chest_volume", float(values.chest))
-        mat.set_shader_parameter("bust_volume", float(values.bust))
-        mat.set_shader_parameter("waist_width", float(values.waist))
-        mat.set_shader_parameter("abdomen_volume", float(values.abdomen))
-        mat.set_shader_parameter("hip_width", float(values.hips))
-        mat.set_shader_parameter("glute_volume", float(values.glutes))
-        mat.set_shader_parameter("thigh_volume", float(values.thighs))
-        mat.set_shader_parameter("calf_volume", float(values.calves))
-        mat.set_shader_parameter("arm_volume", float(values.arms))
-        mat.set_shader_parameter("neck_width", float(values.neck))
-        mat.set_shader_parameter("head_width", float(values.head_width))
-        mat.set_shader_parameter("jaw_width", float(values.jaw_width))
-        mat.set_shader_parameter("cheek_fullness", float(values.cheeks))
-        mat.set_shader_parameter("nose_projection", float(values.nose))
-        mat.set_shader_parameter("hair_color", hair_color)
-        mat.set_shader_parameter("hair_motion_strength", float(values.hair_motion))
+    var gender_key := "woman" if current_gender == "Женский" else "man"
+    var path := "res://assets/hair_colours/%s_%s.jpg" % [gender_key, hair_color_key]
+    var texture := hair_texture_cache.get(path) as Texture2D
+    if texture == null:
+        if not ResourceLoader.exists(path):
+            status_label.text = "Не найден вариант цвета волос: " + hair_color_key
+            return
+        texture = load(path) as Texture2D
+        if texture == null:
+            status_label.text = "Не удалось загрузить текстуру волос."
+            return
+        hair_texture_cache[path] = texture
+    for material in hair_materials:
+        material.albedo_texture = texture
+        material.albedo_color = Color.WHITE
+    if status_label:
+        status_label.text = "Цвет волос применён: " + HAIR_COLOR_LABELS[hair_color_key]
 
 func _set_preview_mode(mode: String) -> void:
     preview_mode = mode
@@ -477,18 +666,17 @@ func _set_preview_mode(mode: String) -> void:
             skeleton.set_bone_pose_rotation(int(index), base_bone_rotations[index])
     if mode == "walk" or mode == "run":
         if animation_player == null:
-            status_label.text = "В модели отсутствует AnimationPlayer."
+            status_label.text = "В модели нет AnimationPlayer."
             preview_mode = "idle"
             return
-        var target := mode
         for clip in animation_player.get_animation_list():
-            if clip.to_lower() == target:
-                var anim := animation_player.get_animation(clip)
-                anim.loop_mode = Animation.LOOP_LINEAR
+            if clip.to_lower() == mode:
+                var animation := animation_player.get_animation(clip)
+                animation.loop_mode = Animation.LOOP_LINEAR
                 animation_player.play(clip)
                 status_label.text = "Циклическая анимация: " + clip
                 return
-        status_label.text = "Не найдена анимация: " + target
+        status_label.text = "Не найдена анимация: " + mode
         preview_mode = "idle"
     elif status_label:
         status_label.text = "Активна живая спокойная стойка."
@@ -496,17 +684,17 @@ func _set_preview_mode(mode: String) -> void:
 func _update_idle_pose() -> void:
     if skeleton == null:
         return
-    var breath := sin(idle_clock * 1.65)
-    var sway := sin(idle_clock * 0.62)
-    var settle := sin(idle_clock * 0.31 + 1.1)
-    _rotate_bone("Hips", Vector3(0.0, 0.0, sway * 0.009))
-    _rotate_bone("Spine02", Vector3(breath * 0.010, 0.0, sway * 0.003))
-    _rotate_bone("Spine01", Vector3(breath * 0.006, 0.0, -sway * 0.002))
-    _rotate_bone("Spine", Vector3(breath * 0.004, 0.0, 0.0))
-    _rotate_bone("neck", Vector3(settle * 0.008, sway * 0.004, 0.0))
-    _rotate_bone("Head", Vector3(sin(idle_clock * 0.48) * 0.008, sin(idle_clock * 0.36) * 0.009, 0.0))
-    _rotate_bone("LeftShoulder", Vector3(0.0, 0.0, sin(idle_clock * 0.9) * 0.006))
-    _rotate_bone("RightShoulder", Vector3(0.0, 0.0, -sin(idle_clock * 0.9) * 0.006))
+    var breath := sin(idle_clock * 1.55)
+    var sway := sin(idle_clock * 0.58)
+    var settle := sin(idle_clock * 0.29 + 1.1)
+    _rotate_bone("Hips", Vector3(0.0, 0.0, sway * 0.010))
+    _rotate_bone("Spine02", Vector3(breath * 0.014, 0.0, sway * 0.004))
+    _rotate_bone("Spine01", Vector3(breath * 0.008, 0.0, -sway * 0.003))
+    _rotate_bone("Spine", Vector3(breath * 0.005, 0.0, 0.0))
+    _rotate_bone("neck", Vector3(settle * 0.009, sway * 0.005, 0.0))
+    _rotate_bone("Head", Vector3(sin(idle_clock * 0.48) * 0.009, sin(idle_clock * 0.36) * 0.010, 0.0))
+    _rotate_bone("LeftShoulder", Vector3(0.0, 0.0, sin(idle_clock * 0.9) * 0.007))
+    _rotate_bone("RightShoulder", Vector3(0.0, 0.0, -sin(idle_clock * 0.9) * 0.007))
 
 func _rotate_bone(bone_name: String, euler_delta: Vector3) -> void:
     var key := bone_name.to_lower()
@@ -519,12 +707,16 @@ func _rotate_bone(bone_name: String, euler_delta: Vector3) -> void:
 func _update_model_details() -> void:
     var bones := skeleton.get_bone_count() if skeleton else 0
     var clips := animation_player.get_animation_list() if animation_player else PackedStringArray()
-    model_details.text = "Скелет: %d костей\nАнимации: %s\nФормы лица в исходнике: нет\nПроцедурные параметры: 16" % [bones, ", ".join(clips)]
+    var active_morphs := 0
+    for mesh_instance in morph_meshes:
+        if mesh_instance.mesh:
+            active_morphs = max(active_morphs, mesh_instance.mesh.get_blend_shape_count())
+    model_details.text = "Скелет: %d костей\nАнимации: %s\nРабочие формы сетки: %d\nМатериалы с заменяемым цветом волос: %d" % [bones, ", ".join(clips), active_morphs, hair_materials.size()]
 
 func _on_gender(index: int) -> void:
     _load_model("Женский" if index == 0 else "Мужской")
 
-func _slider(parent: VBoxContainer, title: String, key: String, min_value: float, max_value: float, suffix: String) -> void:
+func _slider(parent: VBoxContainer, title: String, key: String, min_value: float, max_value: float) -> void:
     var block := VBoxContainer.new()
     block.add_theme_constant_override("separation", 2)
     parent.add_child(block)
@@ -536,7 +728,7 @@ func _slider(parent: VBoxContainer, title: String, key: String, min_value: float
     label.add_theme_font_size_override("font_size", 11)
     row.add_child(label)
     var value_label := Label.new()
-    value_label.custom_minimum_size.x = 52
+    value_label.custom_minimum_size.x = 58
     value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
     value_label.add_theme_font_size_override("font_size", 10)
     row.add_child(value_label)
@@ -546,18 +738,19 @@ func _slider(parent: VBoxContainer, title: String, key: String, min_value: float
     slider.step = 0.01
     slider.value = float(values[key])
     slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    slider.custom_minimum_size.y = 18
-    _update_value_label(value_label, float(values[key]), key, suffix)
+    slider.custom_minimum_size.y = 19
+    _update_value_label(value_label, key, float(values[key]))
     slider.value_changed.connect(func(value: float) -> void:
         values[key] = value
-        _update_value_label(value_label, value, key, suffix)
+        _update_value_label(value_label, key, value)
         _apply_customization()
     )
     block.add_child(slider)
+    slider_controls[key] = {"slider": slider, "label": value_label}
 
-func _update_value_label(label: Label, value: float, key: String, suffix: String) -> void:
+func _update_value_label(label: Label, key: String, value: float) -> void:
     if key == "height":
-        label.text = "%+.0f cm" % (value * 100.0)
+        label.text = "%+.0f см" % (value * 100.0)
     else:
         label.text = "%+.0f%%" % (value * 100.0)
 
@@ -568,12 +761,11 @@ func _section(parent: VBoxContainer, title: String) -> void:
     label.add_theme_color_override("font_color", Color("#91a8c4"))
     parent.add_child(label)
 
-func _hair_color_button(parent: VBoxContainer, title: String, color: Color) -> void:
+func _hair_color_button(parent: VBoxContainer, title: String, key: String) -> void:
     var button := _button(title)
     button.pressed.connect(func() -> void:
-        hair_color = color
-        _apply_customization()
-        status_label.text = "Цвет волос обновлён: " + title
+        hair_color_key = key
+        _apply_hair_color()
     )
     parent.add_child(button)
 
@@ -607,7 +799,7 @@ func _save_preset() -> void:
     var data := {
         "gender": current_gender,
         "values": values,
-        "hair_color": hair_color.to_html(),
+        "hair_color": hair_color_key,
         "yaw": yaw
     }
     var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -629,31 +821,58 @@ func _load_preset() -> void:
     if typeof(parsed) != TYPE_DICTIONARY:
         return
     current_gender = str(parsed.get("gender", "Женский"))
+    hair_color_key = str(parsed.get("hair_color", "chestnut"))
+    if not HAIR_COLOR_KEYS.has(hair_color_key):
+        hair_color_key = "chestnut"
     var saved_values = parsed.get("values", {})
     if typeof(saved_values) == TYPE_DICTIONARY:
         for key in saved_values:
             if values.has(key):
                 values[key] = float(saved_values[key])
-    hair_color = Color.from_string(str(parsed.get("hair_color", "#39251f")), Color("#39251f"))
     yaw = float(parsed.get("yaw", PI))
-    if gender_option:
-        gender_option.select(0 if current_gender == "Женский" else 1)
 
 func _reset_values() -> void:
     values = DEFAULTS.duplicate(true)
-    hair_color = Color("#39251f")
-    for child in body_box.get_children():
-        _reset_slider_nodes(child)
-    for child in face_box.get_children():
-        _reset_slider_nodes(child)
-    for child in hair_box.get_children():
-        _reset_slider_nodes(child)
+    hair_color_key = "chestnut"
+    for key in slider_controls:
+        var entry: Dictionary = slider_controls[key]
+        var slider := entry.slider as HSlider
+        slider.set_value_no_signal(float(values[key]))
+        _update_value_label(entry.label as Label, key, float(values[key]))
     _apply_customization()
+    _apply_hair_color()
     status_label.text = "Настройки сброшены."
 
-func _reset_slider_nodes(node: Node) -> void:
-    if node is HSlider:
-        var slider := node as HSlider
-        slider.value = 0.35 if slider.min_value == 0.0 and slider.max_value == 1.0 else 0.0
-    for child in node.get_children():
-        _reset_slider_nodes(child)
+func _run_self_test() -> void:
+    var original_gender := current_gender
+    var success := true
+    for gender in ["Женский", "Мужской"]:
+        if current_gender != gender:
+            _load_model(gender)
+        if morph_meshes.is_empty():
+            push_error("SELF TEST: no morph mesh for " + gender)
+            success = false
+            continue
+        for mesh_instance in morph_meshes:
+            if mesh_instance.mesh == null or mesh_instance.mesh.get_blend_shape_count() != MORPH_KEYS.size():
+                push_error("SELF TEST: wrong blend-shape count for " + gender)
+                success = false
+                continue
+            for key in ["height", "bust", "hips", "glutes", "jaw_width"]:
+                var index := MORPH_KEYS.find(key)
+                mesh_instance.set_blend_shape_value(index, 0.8)
+                if abs(mesh_instance.get_blend_shape_value(index) - 0.8) > 0.001:
+                    push_error("SELF TEST: value did not apply: " + key)
+                    success = false
+                mesh_instance.set_blend_shape_value(index, 0.0)
+        if hair_materials.is_empty():
+            push_error("SELF TEST: no material for " + gender)
+            success = false
+        _apply_hair_color()
+        print("NIGHT CITY SELF TEST: ", gender, " morphs=", MORPH_KEYS.size(), " materials=", hair_materials.size())
+    _load_model(original_gender)
+    if success:
+        print("NIGHT CITY SELF TEST: PASS — geometry morphs and hair textures are available.")
+    else:
+        push_error("NIGHT CITY SELF TEST: FAILED.")
+        get_tree().quit(1)
