@@ -489,13 +489,14 @@ func _make_morph_mesh(source: ArrayMesh, model_height: float) -> ArrayMesh:
             shape_arrays[Mesh.ARRAY_VERTEX] = target_vertices
 
             if not base_normals.is_empty():
-                # Recompute the target surface normals so rounded deformations
-                # shade smoothly instead of retaining the undeformed lighting.
-                var target_normals := _calculate_normals(base_vertices, target_vertices, indices, base_normals)
                 var normal_delta := PackedVector3Array()
                 normal_delta.resize(base_normals.size())
-                for n in range(base_normals.size()):
-                    normal_delta[n] = target_normals[n] - base_normals[n]
+                # Detailed normal correction is most important for the bust
+                # and upper chest, so keep the costly pass limited to those.
+                if key == "bust" or key == "chest":
+                    var target_normals: PackedVector3Array = _calculate_normals(base_vertices, target_vertices, indices, base_normals)
+                    for n in range(base_normals.size()):
+                        normal_delta[n] = target_normals[n] - base_normals[n]
                 shape_arrays[Mesh.ARRAY_NORMAL] = normal_delta
 
             if not base_tangents.is_empty():
@@ -879,7 +880,8 @@ func _run_self_test() -> void:
             success = false
         _apply_hair_color()
         print("NIGHT CITY SELF TEST: ", gender, " morphs=", MORPH_KEYS.size(), " materials=", hair_materials.size())
-    _load_model(original_gender)
+    if current_gender != original_gender:
+        _load_model(original_gender)
     if success:
         print("NIGHT CITY SELF TEST: PASS — geometry morphs and hair textures are available.")
     else:
